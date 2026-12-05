@@ -1,0 +1,1347 @@
+<!DOCTYPE html>
+<html lang="ru" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Server Tycoon: Compute & Power</title>
+  <!-- Telegram Mini App SDK -->
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Google Fonts: Inter & JetBrains Mono -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700;800&display=swap" rel="stylesheet">
+  
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'sans-serif'],
+            mono: ['JetBrains Mono', 'monospace'],
+          },
+          colors: {
+            obsidian: '#090d16',
+            rack: '#111827',
+            rackLight: '#1e293b',
+            neonCyan: '#06b6d4',
+            neonEmerald: '#10b981',
+            neonAmber: '#f59e0b',
+            neonCrimson: '#ef4444',
+          }
+        }
+      }
+    }
+  </script>
+
+  <style>
+    /* Базовые настройки для мобильного Telegram Mini App */
+    * {
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+    }
+
+    body {
+      background-color: #090d16;
+      color: #f8fafc;
+      font-family: 'Inter', sans-serif;
+      overflow-x: hidden;
+      overscroll-behavior-y: none;
+    }
+
+    .tabular-nums {
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Эффект сетки серверной стойки на фоне */
+    .server-grid-bg {
+      background-image: 
+        linear-gradient(to right, rgba(30, 41, 59, 0.25) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(30, 41, 59, 0.25) 1px, transparent 1px);
+      background-size: 24px 24px;
+    }
+
+    /* Анимация пульсации индикаторов */
+    @keyframes ledPulse {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.35; }
+    }
+    .led-blink {
+      animation: ledPulse 1.6s infinite ease-in-out;
+    }
+
+    /* Анимация всплывающих чисел при клике */
+    @keyframes floatUp {
+      0% {
+        opacity: 1;
+        transform: translateY(0) scale(1);
+      }
+      100% {
+        opacity: 0;
+        transform: translateY(-48px) scale(1.12);
+      }
+    }
+    .floating-text {
+      position: fixed;
+      pointer-events: none;
+      animation: floatUp 0.8s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+      z-index: 60;
+      font-family: 'JetBrains Mono', monospace;
+      font-weight: 700;
+      text-shadow: 0 2px 10px rgba(0, 0, 0, 0.85);
+    }
+
+    /* Кастомный скроллбар */
+    ::-webkit-scrollbar {
+      width: 4px;
+    }
+    ::-webkit-scrollbar-track {
+      background: #090d16;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #1e293b;
+      border-radius: 9999px;
+    }
+
+    /* Анимация кнопки ручного расчета */
+    .compute-btn:active {
+      transform: scale(0.97);
+    }
+  </style>
+</head>
+<body class="server-grid-bg min-h-screen flex flex-col justify-between pb-24">
+
+  <!-- ВЕРХНЯЯ ПАНЕЛЬ ТЕЛЕМЕТРИИ (STICKY HUD) -->
+  <header class="sticky top-0 z-40 bg-obsidian/95 backdrop-blur-md border-b border-slate-800/90 px-4 py-3 shadow-lg">
+    <div class="max-w-lg mx-auto">
+      <!-- Баланс и Вычислительная мощность -->
+      <div class="grid grid-cols-2 gap-3 mb-2.5">
+        <!-- Баланс ($) -->
+        <div class="bg-rack border border-slate-800 rounded-xl p-2.5 relative overflow-hidden">
+          <div class="flex items-center justify-between text-[11px] text-slate-400 font-medium uppercase tracking-wider">
+            <span>Баланс</span>
+            <span id="netIncomeBadge" class="font-mono text-emerald-400 tabular-nums">+$0.00/с</span>
+          </div>
+          <div id="moneyDisplay" class="font-mono text-xl sm:text-2xl font-extrabold text-white tabular-nums mt-0.5 truncate">
+            $0.00
+          </div>
+        </div>
+
+        <!-- Мощность (FLOPS) -->
+        <div class="bg-rack border border-slate-800 rounded-xl p-2.5 relative overflow-hidden">
+          <div class="flex items-center justify-between text-[11px] text-slate-400 font-medium uppercase tracking-wider">
+            <span>Мощность</span>
+            <span class="flex items-center gap-1 text-cyan-400 font-mono">
+              <span id="statusLed" class="w-2 h-2 rounded-full bg-cyan-400 led-blink"></span>
+              ONLINE
+            </span>
+          </div>
+          <div id="flopsRateDisplay" class="font-mono text-xl sm:text-2xl font-extrabold text-cyan-400 tabular-nums mt-0.5 truncate">
+            0 FLOPS/с
+          </div>
+        </div>
+      </div>
+
+      <!-- Индикатор электросети (Watts) -->
+      <div class="bg-rack/90 border border-slate-800 rounded-xl p-2.5">
+        <div class="flex items-center justify-between text-xs mb-1.5">
+          <div class="flex items-center gap-1.5 font-medium">
+            <svg class="w-4 h-4 text-amber-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"/>
+            </svg>
+            <span class="text-slate-300">Нагрузка сети:</span>
+            <span id="powerUsageText" class="font-mono font-bold text-white tabular-nums">0 Вт / 500 Вт</span>
+          </div>
+          <span id="powerBillText" class="font-mono text-[11px] text-rose-400 tabular-nums">-$0.00/с</span>
+        </div>
+
+        <!-- Прогресс-бар нагрузки -->
+        <div class="w-full h-2.5 bg-slate-900 rounded-full overflow-hidden border border-slate-800 p-0.5">
+          <div id="powerProgressBar" class="h-full rounded-full bg-emerald-500 transition-all duration-200" style="width: 0%"></div>
+        </div>
+
+        <!-- Предупреждение о троттлинге или блэкауте -->
+        <div id="powerAlertBanner" class="hidden mt-2 text-xs font-medium rounded-lg px-2.5 py-1.5 flex items-center justify-between">
+          <span id="powerAlertMsg">Внимание: перегрузка линии!</span>
+          <button id="quickBreakerBtn" onclick="resetBreaker()" class="hidden bg-rose-600 hover:bg-rose-500 text-white font-bold px-2.5 py-1 rounded-md text-[11px] uppercase tracking-wide shadow">
+            Включить рубильник
+          </button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <!-- ОСНОВНОЙ КОНТЕНТ ВКЛАДОК -->
+  <main class="max-w-lg mx-auto w-full px-4 pt-4 flex-1">
+
+    <!-- ==================== ВКЛАДКА 1: СЕРВЕРНАЯ (ЖЕЛЕЗО) ==================== -->
+    <section id="tab-hardware" class="space-y-4">
+      
+      <!-- Панель ручных вычислений + Переключатель разгона -->
+      <div class="bg-rack border border-slate-800 rounded-2xl p-4 shadow-md">
+        <div class="flex items-center justify-between mb-3">
+          <div>
+            <h2 class="text-sm font-bold text-white flex items-center gap-2">
+              <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
+              Терминал задач
+            </h2>
+            <p class="text-xs text-slate-400 mt-0.5">Ручной расчёт пакетов приносит <span id="manualRewardLabel" class="font-mono text-cyan-400 font-semibold">$0.25</span></p>
+          </div>
+
+          <!-- Тумблер разгона (Overclock) -->
+          <button id="overclockToggleBtn" onclick="toggleOverclock()" class="flex items-center gap-2 px-3 py-2 rounded-xl border border-slate-700 bg-slate-900/90 transition-all">
+            <div class="text-left">
+              <div class="text-[11px] font-bold uppercase tracking-wider text-slate-300">Разгон (OC)</div>
+              <div id="overclockSubtext" class="text-[10px] font-mono text-slate-500">ВЫКЛ</div>
+            </div>
+            <div id="overclockIndicator" class="w-3 h-3 rounded-full bg-slate-600"></div>
+          </button>
+        </div>
+
+        <!-- Главная кнопка клика -->
+        <button id="computeManualBtn" onclick="handleManualCompute(event)" class="compute-btn w-full py-4 px-5 rounded-xl bg-gradient-to-r from-cyan-600 to-emerald-600 hover:from-cyan-500 hover:to-emerald-500 text-white font-extrabold text-base tracking-wide shadow-lg shadow-cyan-950/50 border border-cyan-400/30 flex items-center justify-center gap-3 transition-all">
+          <svg class="w-6 h-6 animate-pulse" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2" d="M9 3v2m6-2v2M9 19v2m6-2v2M5 9H3m2 6H3m18-6h-2m2 6h-2M7 19h10a2 2 0 002-2V7a2 2 0 00-2-2H7a2 2 0 00-2 2v10a2 2 0 002 2zM9 9h6v6H9V9z"/>
+          </svg>
+          <span>ВЫЧИСЛИТЬ ПАКЕТ ДАННЫХ</span>
+        </button>
+
+        <!-- Множитель покупки (x1 / x10 / MAX) -->
+        <div class="flex items-center justify-between mt-3 pt-3 border-t border-slate-800/80">
+          <span class="text-xs text-slate-400 font-medium">Множитель закупки:</span>
+          <div class="inline-flex rounded-lg bg-slate-900 p-1 border border-slate-800">
+            <button onclick="setBuyMultiplier(1)" id="mult-1" class="px-3 py-1 rounded-md text-xs font-mono font-bold bg-cyan-600 text-white">x1</button>
+            <button onclick="setBuyMultiplier(10)" id="mult-10" class="px-3 py-1 rounded-md text-xs font-mono font-bold text-slate-400 hover:text-white">x10</button>
+            <button onclick="setBuyMultiplier('MAX')" id="mult-MAX" class="px-3 py-1 rounded-md text-xs font-mono font-bold text-slate-400 hover:text-white">MAX</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Список серверного железа -->
+      <div class="space-y-2.5" id="hardwareList">
+        <!-- Генерируется через JS -->
+      </div>
+    </section>
+
+    <!-- ==================== ВКЛАДКА 2: ЭНЕРГОСЕТЬ И ОХЛАЖДЕНИЕ ==================== -->
+    <section id="tab-power" class="hidden space-y-4">
+      
+      <!-- Сводка по электросети -->
+      <div class="bg-rack border border-slate-800 rounded-2xl p-4 shadow-md">
+        <div class="flex items-center justify-between mb-3">
+          <h2 class="text-base font-bold text-white flex items-center gap-2">
+            <svg class="w-5 h-5 text-amber-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"/>
+            </svg>
+            Подстанция и Питание
+          </h2>
+          <span id="gridStatusPill" class="px-2.5 py-1 rounded-full text-xs font-mono font-bold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
+            СТАБИЛЬНО
+          </span>
+        </div>
+
+        <div class="grid grid-cols-2 gap-2.5 text-xs">
+          <div class="bg-slate-900/90 border border-slate-800 rounded-xl p-3">
+            <div class="text-slate-400">Лимит мощности</div>
+            <div id="powerCapDetail" class="font-mono text-base font-bold text-amber-400 tabular-nums mt-1">500 Вт</div>
+          </div>
+          <div class="bg-slate-900/90 border border-slate-800 rounded-xl p-3">
+            <div class="text-slate-400">Текущая нагрузка</div>
+            <div id="powerLoadDetail" class="font-mono text-base font-bold text-white tabular-nums mt-1">0 Вт (0%)</div>
+          </div>
+          <div class="bg-slate-900/90 border border-slate-800 rounded-xl p-3">
+            <div class="text-slate-400">Тариф за кВт·с</div>
+            <div id="powerTariffDetail" class="font-mono text-base font-bold text-cyan-400 tabular-nums mt-1">$0.12 / кВт</div>
+          </div>
+          <div class="bg-slate-900/90 border border-slate-800 rounded-xl p-3">
+            <div class="text-slate-400">КПД вычислений</div>
+            <div id="efficiencyDetail" class="font-mono text-base font-bold text-emerald-400 tabular-nums mt-1">100%</div>
+          </div>
+        </div>
+
+        <!-- Кнопка рубильника при блэкауте -->
+        <div id="breakerPanel" class="hidden mt-4 p-3.5 rounded-xl bg-rose-950/50 border border-rose-500/50 text-center">
+          <div class="text-rose-300 font-bold text-sm mb-1">⚡ АВТОМАТ ВЫБИЛО ИЗ-ЗА ПЕРЕГРУЗКИ!</div>
+          <p class="text-xs text-rose-200/80 mb-3">Потребление превысило 125% от лимита линии. Серверы остановлены. Расширьте электросеть или отключите разгон.</p>
+          <button onclick="resetBreaker()" class="w-full py-2.5 px-4 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold text-sm shadow-lg transition">
+            ПЕРЕЗАПУСТИТЬ РУБИЛЬНИК
+          </button>
+        </div>
+      </div>
+
+      <!-- Улучшения инфраструктуры электропитания -->
+      <div>
+        <h3 class="text-xs font-bold uppercase tracking-wider text-slate-400 mb-2.5 px-1">Инфраструктура питания</h3>
+        <div class="space-y-2.5" id="powerUpgradesList">
+          <!-- Генерируется через JS -->
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== ВКЛАДКА 3: СТАТИСТИКА И ТЕЛЕМЕТРИЯ ==================== -->
+    <section id="tab-stats" class="hidden space-y-4">
+      
+      <!-- Карточка ключевых показателей -->
+      <div class="bg-rack border border-slate-800 rounded-2xl p-4 shadow-md">
+        <h2 class="text-base font-bold text-white mb-3 flex items-center gap-2">
+          <svg class="w-5 h-5 text-cyan-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/>
+          </svg>
+          Телеметрия дата-центра
+        </h2>
+
+        <div class="divide-y divide-slate-800/80 text-sm">
+          <div class="py-2.5 flex justify-between items-center">
+            <span class="text-slate-400">Всего сгенерировано FLOPS</span>
+            <span id="statTotalFlops" class="font-mono font-bold text-cyan-400 tabular-nums">0 FLOPS</span>
+          </div>
+          <div class="py-2.5 flex justify-between items-center">
+            <span class="text-slate-400">Всего заработано кредитов</span>
+            <span id="statTotalEarned" class="font-mono font-bold text-emerald-400 tabular-nums">$0.00</span>
+          </div>
+          <div class="py-2.5 flex justify-between items-center">
+            <span class="text-slate-400">Оплачено за электричество</span>
+            <span id="statTotalPowerSpent" class="font-mono font-bold text-rose-400 tabular-nums">$0.00</span>
+          </div>
+          <div class="py-2.5 flex justify-between items-center">
+            <span class="text-slate-400">Чистая прибыль</span>
+            <span id="statNetProfit" class="font-mono font-bold text-white tabular-nums">$0.00</span>
+          </div>
+          <div class="py-2.5 flex justify-between items-center">
+            <span class="text-slate-400">Потреблено энергии</span>
+            <span id="statTotalKwh" class="font-mono font-bold text-amber-400 tabular-nums">0.000 кВт·ч</span>
+          </div>
+          <div class="py-2.5 flex justify-between items-center">
+            <span class="text-slate-400">Энергоэффективность</span>
+            <span id="statEfficiencyRatio" class="font-mono font-bold text-cyan-300 tabular-nums">0 FLOPS/Вт</span>
+          </div>
+          <div class="py-2.5 flex justify-between items-center">
+            <span class="text-slate-400">Всего единиц оборудования</span>
+            <span id="statTotalUnits" class="font-mono font-bold text-white tabular-nums">0 шт.</span>
+          </div>
+          <div class="py-2.5 flex justify-between items-center">
+            <span class="text-slate-400">Ручных расчётов (кликов)</span>
+            <span id="statManualClicks" class="font-mono font-bold text-white tabular-nums">0</span>
+          </div>
+          <div class="py-2.5 flex justify-between items-center">
+            <span class="text-slate-400">Время работы кластера</span>
+            <span id="statPlayTime" class="font-mono font-bold text-slate-200 tabular-nums">00:00:00</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Распределение мощности по типам оборудования -->
+      <div class="bg-rack border border-slate-800 rounded-2xl p-4 shadow-md">
+        <h3 class="text-xs font-bold uppercase tracking-wider text-slate-400 mb-3">Вклад оборудования в FLOPS</h3>
+        <div id="hardwareBreakdownList" class="space-y-2.5 text-xs">
+          <p class="text-slate-500 italic">Купите первое оборудование, чтобы увидеть распределение мощности.</p>
+        </div>
+      </div>
+
+      <!-- Управление сохранением (Резервная копия и Сброс) -->
+      <div class="bg-rack border border-slate-800 rounded-2xl p-4 shadow-md space-y-3">
+        <h3 class="text-xs font-bold uppercase tracking-wider text-slate-400">Управление данными</h3>
+        
+        <div class="grid grid-cols-2 gap-2.5">
+          <button onclick="exportSave()" class="py-2.5 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold text-xs border border-slate-700 transition">
+            Скопировать сейв
+          </button>
+          <button onclick="openImportModal()" class="py-2.5 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold text-xs border border-slate-700 transition">
+            Загрузить сейв
+          </button>
+        </div>
+
+        <button onclick="openResetModal()" class="w-full py-2.5 px-3 rounded-xl bg-rose-950/60 hover:bg-rose-900/60 text-rose-400 font-semibold text-xs border border-rose-800/60 transition">
+          Сбросить весь прогресс
+        </button>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- НИЖНЯЯ НАВИГАЦИОННАЯ ПАНЕЛЬ (TELEGRAM MINI APP TAB BAR) -->
+  <nav class="fixed bottom-0 left-0 right-0 z-50 bg-obsidian/95 backdrop-blur-lg border-t border-slate-800 px-2 py-2">
+    <div class="max-w-lg mx-auto grid grid-cols-3 gap-1">
+      <button onclick="switchTab('hardware')" id="nav-hardware" class="flex flex-col items-center justify-center py-2 px-1 rounded-xl bg-cyan-500/15 text-cyan-400 font-semibold transition-all">
+        <svg class="w-5 h-5 mb-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 12h14M5 12a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v4a2 2 0 01-2 2M5 12a2 2 0 00-2 2v4a2 2 0 002 2h14a2 2 0 002-2v-4a2 2 0 00-2-2m-2-4h.01M17 16h.01"/>
+        </svg>
+        <span class="text-[11px]">Серверная</span>
+      </button>
+
+      <button onclick="switchTab('power')" id="nav-power" class="relative flex flex-col items-center justify-center py-2 px-1 rounded-xl text-slate-400 hover:text-slate-200 font-medium transition-all">
+        <span id="powerNavDot" class="hidden absolute top-1.5 right-6 w-2.5 h-2.5 rounded-full bg-rose-500 animate-ping"></span>
+        <svg class="w-5 h-5 mb-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"/>
+        </svg>
+        <span class="text-[11px]">Энергосеть</span>
+      </button>
+
+      <button onclick="switchTab('stats')" id="nav-stats" class="flex flex-col items-center justify-center py-2 px-1 rounded-xl text-slate-400 hover:text-slate-200 font-medium transition-all">
+        <svg class="w-5 h-5 mb-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/>
+        </svg>
+        <span class="text-[11px]">Статистика</span>
+      </button>
+    </div>
+  </nav>
+
+  <!-- МОДАЛЬНОЕ ОКНО: ОФФЛАЙН ПРОГРЕСС -->
+  <div id="offlineModal" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-rack border border-cyan-500/40 rounded-2xl max-w-sm w-full p-5 shadow-2xl">
+      <div class="flex items-center gap-2.5 text-cyan-400 font-bold text-base mb-2">
+        <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/>
+        </svg>
+        <span>Отчёт за время отсутствия</span>
+      </div>
+      <p class="text-xs text-slate-400 mb-4">Пока вас не было (<span id="offlineDurationText" class="text-white font-mono">0 мин</span>), ваши стойки продолжали обрабатывать задачи:</p>
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-3 space-y-2 text-xs mb-4">
+        <div class="flex justify-between">
+          <span class="text-slate-400">Выполнено вычислений:</span>
+          <span id="offlineFlopsText" class="font-mono font-bold text-cyan-400">0 FLOPS</span>
+        </div>
+        <div class="flex justify-between">
+          <span class="text-slate-400">Чистая прибыль:</span>
+          <span id="offlineMoneyText" class="font-mono font-bold text-emerald-400">+$0.00</span>
+        </div>
+      </div>
+      <button onclick="closeModal('offlineModal')" class="w-full py-3 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white font-bold text-sm transition">
+        Принять отчёт
+      </button>
+    </div>
+  </div>
+
+  <!-- МОДАЛЬНОЕ ОКНО: ИМПОРТ СОХРАНЕНИЯ -->
+  <div id="importModal" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-rack border border-slate-700 rounded-2xl max-w-sm w-full p-5 shadow-2xl">
+      <h3 class="text-base font-bold text-white mb-2">Загрузить резервную копию</h3>
+      <p class="text-xs text-slate-400 mb-3">Вставьте ранее скопированный код сохранения ниже:</p>
+      <textarea id="importSaveInput" rows="3" class="w-full bg-slate-900 border border-slate-700 rounded-xl p-2.5 text-xs font-mono text-slate-200 focus:outline-none focus:border-cyan-500 mb-4" placeholder="Вставьте код сюда..."></textarea>
+      <div class="grid grid-cols-2 gap-2.5">
+        <button onclick="closeModal('importModal')" class="py-2.5 rounded-xl bg-slate-800 text-slate-300 font-semibold text-xs">Отмена</button>
+        <button onclick="confirmImportSave()" class="py-2.5 rounded-xl bg-cyan-600 text-white font-bold text-xs">Загрузить</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- МОДАЛЬНОЕ ОКНО: ПОДТВЕРЖДЕНИЕ СБРОСА -->
+  <div id="resetModal" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-rack border border-rose-500/40 rounded-2xl max-w-sm w-full p-5 shadow-2xl">
+      <h3 class="text-base font-bold text-rose-400 mb-2">Сбросить весь прогресс?</h3>
+      <p class="text-xs text-slate-300 mb-4">Все серверы, подстанции, валюта и статистика будут удалены без возможности восстановления.</p>
+      <div class="grid grid-cols-2 gap-2.5">
+        <button onclick="closeModal('resetModal')" class="py-2.5 rounded-xl bg-slate-800 text-slate-300 font-semibold text-xs">Отмена</button>
+        <button onclick="confirmHardReset()" class="py-2.5 rounded-xl bg-rose-600 text-white font-bold text-xs">Удалить всё</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ВСПЛЫВАЮЩЕЕ УВЕДОМЛЕНИЕ (TOAST) -->
+  <div id="toastBanner" class="hidden fixed top-20 left-1/2 -translate-x-1/2 z-50 bg-slate-800 border border-slate-600 text-white text-xs font-semibold px-4 py-2.5 rounded-full shadow-xl transition-opacity">
+    Уведомление
+  </div>
+
+  <script>
+    // =========================================================================
+    // 1. ИНИЦИАЛИЗАЦИЯ TELEGRAM WEBAPP SDK
+    // =========================================================================
+    const tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
+    if (tg) {
+      tg.ready();
+      tg.expand(); // Разворачиваем Mini App на всю высоту экрана
+      if (tg.setHeaderColor) tg.setHeaderColor('#090d16');
+      if (tg.setBackgroundColor) tg.setBackgroundColor('#090d16');
+    }
+
+    function triggerHaptic(type = 'light') {
+      try {
+        if (tg && tg.HapticFeedback) {
+          if (type === 'error' || type === 'warning' || type === 'success') {
+            tg.HapticFeedback.notificationOccurred(type);
+          } else {
+            tg.HapticFeedback.impactOccurred(type);
+          }
+        }
+      } catch (e) {}
+    }
+
+    // =========================================================================
+    // 2. КОНФИГУРАЦИЯ ИГРОВОГО БАЛАНСА (ЖЕЛЕЗО И ЭНЕРГОСЕТЬ)
+    // =========================================================================
+    const HARDWARE_CONFIG = [
+      {
+        id: 'office_pc',
+        name: 'Офисный ПК (Core 2 Duo)',
+        desc: 'Старый системник из бухгалтерии. Шумит, но считает.',
+        baseCost: 15,
+        costMult: 1.15,
+        flopsPerSec: 2.5e9, // 2.5 GFLOPS
+        watts: 95,
+        badge: 'CPU'
+      },
+      {
+        id: 'ryzen_rig',
+        name: 'Разогнанный стенд Ryzen',
+        desc: 'Кастомный кулер, быстрая DDR5 и андервольтинг.',
+        baseCost: 120,
+        costMult: 1.15,
+        flopsPerSec: 28e9, // 28 GFLOPS
+        watts: 220,
+        badge: 'OC-PC'
+      },
+      {
+        id: 'rack_1u',
+        name: 'Серверная стойка 1U (Dual Xeon)',
+        desc: 'Плотная компоновка, турбинные вентиляторы на 15 000 об/мин.',
+        baseCost: 950,
+        costMult: 1.15,
+        flopsPerSec: 240e9, // 240 GFLOPS
+        watts: 650,
+        badge: '1U RACK'
+      },
+      {
+        id: 'gpu_node',
+        name: 'GPU-узел для ИИ (8x ускорителей)',
+        desc: 'Тензорные ядра перемалывают нейросети 24/7.',
+        baseCost: 7500,
+        costMult: 1.15,
+        flopsPerSec: 2.4e12, // 2.4 TFLOPS
+        watts: 2800,
+        badge: 'AI-GPU'
+      },
+      {
+        id: 'blade_liquid',
+        name: 'Блейд-шасси с СЖО',
+        desc: 'Прямое жидкостное охлаждение чипов с замкнутым контуром.',
+        baseCost: 62000,
+        costMult: 1.15,
+        flopsPerSec: 22e12, // 22 TFLOPS
+        watts: 11500,
+        badge: 'LIQUID'
+      },
+      {
+        id: 'datacenter_t3',
+        name: 'Модульный ЦОД Tier III',
+        desc: 'Контейнерный дата-центр с резервированием каналов N+1.',
+        baseCost: 520000,
+        costMult: 1.15,
+        flopsPerSec: 210e12, // 210 TFLOPS
+        watts: 65000,
+        badge: 'TIER-III'
+      },
+      {
+        id: 'exascale_cluster',
+        name: 'Суперкомпьютерный кластер',
+        desc: 'Тысячи оптических интерконнектов экзафлопсного класса.',
+        baseCost: 4800000,
+        costMult: 1.15,
+        flopsPerSec: 2.5e15, // 2.5 PFLOPS
+        watts: 420000,
+        badge: 'EXASCALE'
+      }
+    ];
+
+    const POWER_CONFIG = [
+      {
+        id: 'psu_upgrade',
+        name: 'Блок питания 80+ Platinum',
+        desc: 'Стабилизация линии и +450 Вт к допустимой нагрузке.',
+        baseCost: 25,
+        costMult: 1.32,
+        addWatts: 450,
+        tariffDiscount: 0.01 // -1% к цене кВт
+      },
+      {
+        id: 'ups_rack',
+        name: 'Стойка ИБП (LiFePO4)',
+        desc: 'Промышленные аккумуляторы сглаживают пики (+1.8 кВт).',
+        baseCost: 220,
+        costMult: 1.35,
+        addWatts: 1800,
+        tariffDiscount: 0.015
+      },
+      {
+        id: 'dedicated_line',
+        name: 'Выделенный ввод 380В',
+        desc: 'Трёхфазный кабель напрямую от щитовой (+8.5 кВт).',
+        baseCost: 1900,
+        costMult: 1.38,
+        addWatts: 8500,
+        tariffDiscount: 0.02
+      },
+      {
+        id: 'transformer_sub',
+        name: 'Собственная ТП 10/0.4 кВ',
+        desc: 'Трансформаторная подстанция с оптовым тарифом (+45 кВт).',
+        baseCost: 18000,
+        costMult: 1.40,
+        addWatts: 45000,
+        tariffDiscount: 0.03
+      },
+      {
+        id: 'solar_microgrid',
+        name: 'Солнечная ферма + накопители',
+        desc: 'Собственная генерация снижает счета за сеть (+250 кВт).',
+        baseCost: 165000,
+        costMult: 1.42,
+        addWatts: 250000,
+        tariffDiscount: 0.04
+      },
+      {
+        id: 'smr_reactor',
+        name: 'Модульный мини-реактор (SMR)',
+        desc: 'Почти бесплатная энергия атомного ядра (+1.5 МВт).',
+        baseCost: 1500000,
+        costMult: 1.45,
+        addWatts: 1500000,
+        tariffDiscount: 0.05
+      }
+    ];
+
+    // Курс монетизации: 1 GFLOPS в секунду приносит $0.008 / сек (баланс прогрессии)
+    const DOLLARS_PER_GFLOPS = 0.008;
+    // Базовый тариф за 1 кВт·с (в игровых долларах)
+    const BASE_TARIFF_PER_KW_SEC = 0.045;
+    const SAVE_KEY = 'server_tycoon_tma_save_v1';
+
+    // =========================================================================
+    // 3. СОСТОЯНИЕ ИГРЫ (STATE)
+    // =========================================================================
+    function createDefaultState() {
+      const hardware = {};
+      HARDWARE_CONFIG.forEach(h => hardware[h.id] = 0);
+
+      const powerUpgrades = {};
+      POWER_CONFIG.forEach(p => powerUpgrades[p.id] = 0);
+
+      return {
+        money: 20,
+        overclock: false,
+        breakerTripped: false,
+        hardware,
+        powerUpgrades,
+        stats: {
+          totalFlops: 0,
+          totalEarned: 20,
+          totalPowerSpent: 0,
+          totalKwh: 0,
+          manualClicks: 0,
+          playTimeSec: 0
+        },
+        lastSaved: Date.now()
+      };
+    }
+
+    let state = createDefaultState();
+    let buyMultiplier = 1; // 1, 10, 'MAX'
+    let activeTab = 'hardware';
+
+    // =========================================================================
+    // 4. ФОРМАТИРОВАНИЕ ЧИСЕЛ И ЕДИНИЦ ИЗМЕРЕНИЯ
+    // =========================================================================
+    function formatFlops(flops, perSec = false) {
+      const suffix = perSec ? 'FLOPS/с' : 'FLOPS';
+      if (flops === 0) return `0 ${suffix}`;
+      const units = ['', 'K', 'M', 'G', 'T', 'P', 'E', 'Z'];
+      const tier = Math.min(units.length - 1, Math.floor(Math.log10(Math.abs(flops)) / 3));
+      if (tier <= 0) return `${flops.toFixed(0)} ${suffix}`;
+      const scaled = flops / Math.pow(1000, tier);
+      return `${scaled.toFixed(scaled < 10 ? 2 : 1)} ${units[tier]}${suffix}`;
+    }
+
+    function formatMoney(amount) {
+      if (Math.abs(amount) < 1000) {
+        return '$' + amount.toFixed(2);
+      }
+      const units = ['', 'K', 'M', 'B', 'T', 'Qa', 'Qi'];
+      const tier = Math.min(units.length - 1, Math.floor(Math.log10(Math.abs(amount)) / 3));
+      const scaled = amount / Math.pow(1000, tier);
+      return '$' + scaled.toFixed(2) + units[tier];
+    }
+
+    function formatWatts(watts) {
+      if (watts < 1000) return `${Math.round(watts)} Вт`;
+      if (watts < 1e6) return `${(watts / 1000).toFixed(2)} кВт`;
+      return `${(watts / 1e6).toFixed(2)} МВт`;
+    }
+
+    function formatDuration(totalSeconds) {
+      const hrs = Math.floor(totalSeconds / 3600);
+      const mins = Math.floor((totalSeconds % 3600) / 60);
+      const secs = Math.floor(totalSeconds % 60);
+      return [hrs, mins, secs].map(v => String(v).padStart(2, '0')).join(':');
+    }
+
+    // =========================================================================
+    // 5. РАСЧЁТЫ ЭКОНОМИКИ, ЭНЕРГОСЕТИ И ПРОИЗВОДИТЕЛЬНОСТИ
+    // =========================================================================
+    function getPowerCapacity() {
+      let cap = 500; // Базовая розетка на 500 Вт
+      POWER_CONFIG.forEach(p => {
+        cap += (state.powerUpgrades[p.id] || 0) * p.addWatts;
+      });
+      return cap;
+    }
+
+    function getTariffPerKwSec() {
+      let discount = 0;
+      POWER_CONFIG.forEach(p => {
+        discount += (state.powerUpgrades[p.id] || 0) * p.tariffDiscount;
+      });
+      // Максимальная скидка на тариф 80%
+      const effectiveMultiplier = Math.max(0.2, 1 - Math.min(0.8, discount));
+      return BASE_TARIFF_PER_KW_SEC * effectiveMultiplier;
+    }
+
+    function getSimulationMetrics() {
+      let rawFlopsPerSec = 0;
+      let rawWatts = 0;
+      let totalUnits = 0;
+
+      HARDWARE_CONFIG.forEach(h => {
+        const count = state.hardware[h.id] || 0;
+        totalUnits += count;
+        rawFlopsPerSec += count * h.flopsPerSec;
+        rawWatts += count * h.watts;
+      });
+
+      // Модификатор разгона (+50% FLOPS, +80% потребления энергии)
+      const ocFlopsMult = state.overclock ? 1.5 : 1.0;
+      const ocWattsMult = state.overclock ? 1.8 : 1.0;
+
+      const currentWatts = rawWatts * ocWattsMult;
+      const maxWatts = getPowerCapacity();
+      const loadRatio = maxWatts > 0 ? currentWatts / maxWatts : 0;
+
+      // Проверка на блэкаут (перегрузка > 125%)
+      if (loadRatio > 1.25 && !state.breakerTripped) {
+        state.breakerTripped = true;
+        state.overclock = false; // Автосброс разгона при аварии
+        triggerHaptic('error');
+      }
+
+      // Коэффициент эффективности (троттлинг при нагрузке 100%..125%, 0 при блэкауте)
+      let efficiency = 1.0;
+      if (state.breakerTripped) {
+        efficiency = 0;
+      } else if (loadRatio > 1.0) {
+        // Плавный троттлинг от 100% до 40% при перегрузке 100-125%
+        efficiency = Math.max(0.4, 1.0 - (loadRatio - 1.0) * 2.4);
+      }
+
+      const effectiveFlopsPerSec = rawFlopsPerSec * ocFlopsMult * efficiency;
+      const grossIncomePerSec = (effectiveFlopsPerSec / 1e9) * DOLLARS_PER_GFLOPS;
+
+      // Расход на электричество ($/сек) — при блэкауте питание отключено (0 Вт)
+      const activeWatts = state.breakerTripped ? 0 : currentWatts;
+      const tariff = getTariffPerKwSec();
+      const powerCostPerSec = (activeWatts / 1000) * tariff;
+
+      const netIncomePerSec = grossIncomePerSec - powerCostPerSec;
+
+      // Доход за 1 ручной клик (масштабируется от текущего дохода в секунду)
+      const manualClickReward = Math.max(0.25, grossIncomePerSec * 0.35 + 0.25);
+
+      return {
+        rawFlopsPerSec,
+        effectiveFlopsPerSec,
+        currentWatts,
+        activeWatts,
+        maxWatts,
+        loadRatio,
+        efficiency,
+        grossIncomePerSec,
+        powerCostPerSec,
+        netIncomePerSec,
+        tariff,
+        totalUnits,
+        manualClickReward
+      };
+    }
+
+    // Расчёт стоимости покупки N единиц с геометрической прогрессией
+    function getBulkPurchaseInfo(baseCost, costMult, ownedCount, mode) {
+      if (mode === 1) {
+        const cost = baseCost * Math.pow(costMult, ownedCount);
+        return { count: 1, cost };
+      }
+      if (mode === 10) {
+        const cost = baseCost * Math.pow(costMult, ownedCount) * ((Math.pow(costMult, 10) - 1) / (costMult - 1));
+        return { count: 10, cost };
+      }
+      // Режим MAX: сколько максимум можем купить на текущий баланс
+      let count = 0;
+      let totalCost = 0;
+      let nextPrice = baseCost * Math.pow(costMult, ownedCount);
+      while (state.money >= totalCost + nextPrice && count < 500) {
+        totalCost += nextPrice;
+        count++;
+        nextPrice *= costMult;
+      }
+      if (count === 0) {
+        return { count: 1, cost: baseCost * Math.pow(costMult, ownedCount) };
+      }
+      return { count, cost: totalCost };
+    }
+
+    // =========================================================================
+    // 6. ДЕЙСТВИЯ ПОЛЬЗОВАТЕЛЯ (КЛИКИ, ПОКУПКИ, РАЗГОН, РУБИЛЬНИК)
+    // =========================================================================
+    function handleManualCompute(event) {
+      if (state.breakerTripped) {
+        showToast('⚡ Сначала включите рубильник в энергосети!');
+        triggerHaptic('warning');
+        return;
+      }
+
+      const metrics = getSimulationMetrics();
+      const reward = metrics.manualClickReward;
+      const manualFlops = (reward / DOLLARS_PER_GFLOPS) * 1e9;
+
+      state.money += reward;
+      state.stats.totalEarned += reward;
+      state.stats.totalFlops += manualFlops;
+      state.stats.manualClicks += 1;
+
+      triggerHaptic('light');
+      spawnFloatingText(event, `+${formatMoney(reward)}`);
+      updateUI();
+    }
+
+    function spawnFloatingText(event, text) {
+      const el = document.createElement('div');
+      el.className = 'floating-text text-emerald-400 text-sm';
+      el.textContent = text;
+
+      const x = event && event.clientX ? event.clientX : window.innerWidth / 2;
+      const y = event && event.clientY ? event.clientY : window.innerHeight / 2;
+      const offsetX = (Math.random() - 0.5) * 40;
+
+      el.style.left = `${Math.min(window.innerWidth - 90, Math.max(20, x + offsetX))}px`;
+      el.style.top = `${Math.max(60, y - 20)}px`;
+
+      document.body.appendChild(el);
+      setTimeout(() => el.remove(), 800);
+    }
+
+    function buyHardware(id) {
+      const item = HARDWARE_CONFIG.find(h => h.id === id);
+      if (!item) return;
+
+      const owned = state.hardware[id] || 0;
+      const { count, cost } = getBulkPurchaseInfo(item.baseCost, item.costMult, owned, buyMultiplier);
+
+      if (state.money < cost) {
+        triggerHaptic('warning');
+        return;
+      }
+
+      state.money -= cost;
+      state.hardware[id] = owned + count;
+      triggerHaptic('medium');
+      renderLists();
+      updateUI();
+    }
+
+    function buyPowerUpgrade(id) {
+      const item = POWER_CONFIG.find(p => p.id === id);
+      if (!item) return;
+
+      const owned = state.powerUpgrades[id] || 0;
+      const cost = item.baseCost * Math.pow(item.costMult, owned);
+
+      if (state.money < cost) {
+        triggerHaptic('warning');
+        return;
+      }
+
+      state.money -= cost;
+      state.powerUpgrades[id] = owned + 1;
+      triggerHaptic('medium');
+      renderLists();
+      updateUI();
+    }
+
+    function toggleOverclock() {
+      if (state.breakerTripped) {
+        showToast('Невозможно включить разгон при аварии сети!');
+        triggerHaptic('error');
+        return;
+      }
+      state.overclock = !state.overclock;
+      triggerHaptic('medium');
+      updateUI();
+    }
+
+    function resetBreaker() {
+      const metrics = getSimulationMetrics();
+      if (metrics.loadRatio > 1.25) {
+        showToast('Нагрузка всё ещё >125%! Расширьте энергосеть.');
+        triggerHaptic('error');
+        return;
+      }
+      state.breakerTripped = false;
+      triggerHaptic('success');
+      showToast('⚡ Питание восстановлено!');
+      updateUI();
+    }
+
+    function setBuyMultiplier(mult) {
+      buyMultiplier = mult;
+      ['1', '10', 'MAX'].forEach(key => {
+        const btn = document.getElementById(`mult-${key}`);
+        if (String(mult) === key) {
+          btn.className = 'px-3 py-1 rounded-md text-xs font-mono font-bold bg-cyan-600 text-white';
+        } else {
+          btn.className = 'px-3 py-1 rounded-md text-xs font-mono font-bold text-slate-400 hover:text-white';
+        }
+      });
+      renderLists();
+    }
+
+    // =========================================================================
+    // 7. НАВИГАЦИЯ ПО ВКЛАДКАМ
+    // =========================================================================
+    function switchTab(tabName) {
+      activeTab = tabName;
+      ['hardware', 'power', 'stats'].forEach(t => {
+        const sec = document.getElementById(`tab-${t}`);
+        const nav = document.getElementById(`nav-${t}`);
+        if (t === tabName) {
+          sec.classList.remove('hidden');
+          nav.className = 'relative flex flex-col items-center justify-center py-2 px-1 rounded-xl bg-cyan-500/15 text-cyan-400 font-semibold transition-all';
+        } else {
+          sec.classList.add('hidden');
+          nav.className = 'relative flex flex-col items-center justify-center py-2 px-1 rounded-xl text-slate-400 hover:text-slate-200 font-medium transition-all';
+        }
+      });
+      triggerHaptic('light');
+      updateUI();
+    }
+
+    // =========================================================================
+    // 8. ОТРИСОВКА КАРТОЧЕК ЖЕЛЕЗА И ЭНЕРГОСЕТИ
+    // =========================================================================
+    function renderLists() {
+      // 1. Отрисовка списка железа
+      const hwContainer = document.getElementById('hardwareList');
+      hwContainer.innerHTML = HARDWARE_CONFIG.map(item => {
+        const owned = state.hardware[item.id] || 0;
+        const { count, cost } = getBulkPurchaseInfo(item.baseCost, item.costMult, owned, buyMultiplier);
+        const totalItemFlops = owned * item.flopsPerSec;
+        const canAfford = state.money >= cost;
+
+        return `
+          <div class="bg-rack border border-slate-800 rounded-2xl p-3.5 shadow-sm transition-all">
+            <div class="flex items-start justify-between gap-2 mb-2">
+              <div>
+                <div class="flex items-center gap-2">
+                  <span class="px-1.5 py-0.5 rounded bg-slate-800 border border-slate-700 font-mono text-[10px] font-bold text-cyan-400">${item.badge}</span>
+                  <h3 class="text-sm font-bold text-white leading-tight">${item.name}</h3>
+                </div>
+                <p class="text-[11px] text-slate-400 mt-1 leading-snug">${item.desc}</p>
+              </div>
+              <div class="text-right shrink-0">
+                <span class="inline-block px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-800 font-mono text-xs font-extrabold text-white tabular-nums">
+                  ${owned} шт.
+                </span>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-3 gap-1.5 bg-slate-900/80 rounded-xl p-2 text-[11px] font-mono mb-3 border border-slate-800/80">
+              <div>
+                <div class="text-[9px] text-slate-500 uppercase">1 ед.</div>
+                <div class="text-cyan-400 font-bold truncate">${formatFlops(item.flopsPerSec, true)}</div>
+              </div>
+              <div>
+                <div class="text-[9px] text-slate-500 uppercase">Всего</div>
+                <div class="text-emerald-400 font-bold truncate">${formatFlops(totalItemFlops, true)}</div>
+              </div>
+              <div class="text-right">
+                <div class="text-[9px] text-slate-500 uppercase">Питание</div>
+                <div class="text-amber-400 font-bold">+${formatWatts(item.watts)}</div>
+              </div>
+            </div>
+
+            <button onclick="buyHardware('${item.id}')" data-hw-btn="${item.id}" class="w-full py-2.5 px-4 rounded-xl font-bold text-xs flex items-center justify-between transition-all ${
+              canAfford 
+                ? 'bg-emerald-600 hover:bg-emerald-500 text-white shadow-md shadow-emerald-950/40' 
+                : 'bg-slate-800/90 text-slate-500 border border-slate-700/60 cursor-not-allowed'
+            }">
+              <span>Купить ${count > 1 ? `(${count} шт.)` : ''}</span>
+              <span class="font-mono text-sm tabular-nums">${formatMoney(cost)}</span>
+            </button>
+          </div>
+        `;
+      }).join('');
+
+      // 2. Отрисовка списка энергосети
+      const pwrContainer = document.getElementById('powerUpgradesList');
+      pwrContainer.innerHTML = POWER_CONFIG.map(item => {
+        const owned = state.powerUpgrades[item.id] || 0;
+        const cost = item.baseCost * Math.pow(item.costMult, owned);
+        const canAfford = state.money >= cost;
+
+        return `
+          <div class="bg-rack border border-slate-800 rounded-2xl p-3.5 shadow-sm">
+            <div class="flex items-start justify-between gap-2 mb-2">
+              <div>
+                <h3 class="text-sm font-bold text-white">${item.name}</h3>
+                <p class="text-[11px] text-slate-400 mt-0.5">${item.desc}</p>
+              </div>
+              <span class="px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-800 font-mono text-xs font-extrabold text-amber-400 tabular-nums shrink-0">
+                Ур. ${owned}
+              </span>
+            </div>
+
+            <div class="flex items-center justify-between text-[11px] font-mono bg-slate-900/80 rounded-xl px-3 py-2 mb-3 border border-slate-800/80">
+              <span class="text-amber-400 font-bold">+${formatWatts(item.addWatts)} к лимиту</span>
+              <span class="text-emerald-400 font-bold">-${(item.tariffDiscount * 100).toFixed(1)}% к тарифу</span>
+            </div>
+
+            <button onclick="buyPowerUpgrade('${item.id}')" data-pwr-btn="${item.id}" class="w-full py-2.5 px-4 rounded-xl font-bold text-xs flex items-center justify-between transition-all ${
+              canAfford 
+                ? 'bg-amber-600 hover:bg-amber-500 text-white shadow-md shadow-amber-950/40' 
+                : 'bg-slate-800/90 text-slate-500 border border-slate-700/60 cursor-not-allowed'
+            }">
+              <span>Расширить линию</span>
+              <span class="font-mono text-sm tabular-nums">${formatMoney(cost)}</span>
+            </button>
+          </div>
+        `;
+      }).join('');
+    }
+
+    // =========================================================================
+    // 9. ОБНОВЛЕНИЕ ИНТЕРФЕЙСА В РЕАЛЬНОМ ВРЕМЕНИ (HUD + СТАТИСТИКА)
+    // =========================================================================
+    function updateUI() {
+      const m = getSimulationMetrics();
+
+      // Верхний HUD
+      document.getElementById('moneyDisplay').textContent = formatMoney(state.money);
+      document.getElementById('flopsRateDisplay').textContent = formatFlops(m.effectiveFlopsPerSec, true);
+
+      const netBadge = document.getElementById('netIncomeBadge');
+      const sign = m.netIncomePerSec >= 0 ? '+' : '';
+      netBadge.textContent = `${sign}${formatMoney(m.netIncomePerSec)}/с`;
+      netBadge.className = `font-mono tabular-nums ${m.netIncomePerSec >= 0 ? 'text-emerald-400' : 'text-rose-400'}`;
+
+      // Индикатор электросети
+      document.getElementById('powerUsageText').textContent = `${formatWatts(m.currentWatts)} / ${formatWatts(m.maxWatts)}`;
+      document.getElementById('powerBillText').textContent = `-${formatMoney(m.powerCostPerSec)}/с`;
+
+      const pct = Math.min(100, m.loadRatio * 100);
+      const bar = document.getElementById('powerProgressBar');
+      bar.style.width = `${pct}%`;
+
+      const alertBanner = document.getElementById('powerAlertBanner');
+      const alertMsg = document.getElementById('powerAlertMsg');
+      const quickBreakerBtn = document.getElementById('quickBreakerBtn');
+      const powerNavDot = document.getElementById('powerNavDot');
+
+      if (state.breakerTripped) {
+        bar.className = 'h-full rounded-full bg-rose-600 transition-all duration-200';
+        alertBanner.className = 'mt-2 text-xs font-medium rounded-lg px-2.5 py-1.5 flex items-center justify-between bg-rose-950/90 border border-rose-500/60 text-rose-200';
+        alertMsg.textContent = '⚡ БЛЭКАУТ! Автомат отключил питание.';
+        quickBreakerBtn.classList.remove('hidden');
+        powerNavDot.classList.remove('hidden');
+      } else if (m.loadRatio > 1.0) {
+        bar.className = 'h-full rounded-full bg-amber-500 transition-all duration-200';
+        alertBanner.className = 'mt-2 text-xs font-medium rounded-lg px-2.5 py-1.5 flex items-center justify-between bg-amber-950/80 border border-amber-500/50 text-amber-200';
+        alertMsg.textContent = `⚠️ Перегрузка (${Math.round(m.loadRatio * 100)}%)! КПД снижен до ${Math.round(m.efficiency * 100)}%`;
+        quickBreakerBtn.classList.add('hidden');
+        powerNavDot.classList.remove('hidden');
+      } else {
+        bar.className = 'h-full rounded-full bg-emerald-500 transition-all duration-200';
+        alertBanner.classList.add('hidden');
+        powerNavDot.classList.add('hidden');
+      }
+
+      // Кнопка ручного клика и разгон
+      document.getElementById('manualRewardLabel').textContent = formatMoney(m.manualClickReward);
+      const ocBtn = document.getElementById('overclockToggleBtn');
+      const ocSub = document.getElementById('overclockSubtext');
+      const ocInd = document.getElementById('overclockIndicator');
+
+      if (state.overclock) {
+        ocBtn.className = 'flex items-center gap-2 px-3 py-2 rounded-xl border border-amber-500/60 bg-amber-950/40 transition-all';
+        ocSub.textContent = '+50% FLOPS / +80% Вт';
+        ocSub.className = 'text-[10px] font-mono text-amber-400 font-bold';
+        ocInd.className = 'w-3 h-3 rounded-full bg-amber-400 led-blink';
+      } else {
+        ocBtn.className = 'flex items-center gap-2 px-3 py-2 rounded-xl border border-slate-700 bg-slate-900/90 transition-all';
+        ocSub.textContent = 'ВЫКЛ';
+        ocSub.className = 'text-[10px] font-mono text-slate-500';
+        ocInd.className = 'w-3 h-3 rounded-full bg-slate-600';
+      }
+
+      // Обновляем доступность кнопок покупки без полной перерисовки DOM
+      HARDWARE_CONFIG.forEach(item => {
+        const btn = document.querySelector(`[data-hw-btn="${item.id}"]`);
+        if (!btn) return;
+        const owned = state.hardware[item.id] || 0;
+        const { count, cost } = getBulkPurchaseInfo(item.baseCost, item.costMult, owned, buyMultiplier);
+        const canAfford = state.money >= cost;
+        btn.className = `w-full py-2.5 px-4 rounded-xl font-bold text-xs flex items-center justify-between transition-all ${
+          canAfford 
+            ? 'bg-emerald-600 hover:bg-emerald-500 text-white shadow-md shadow-emerald-950/40' 
+            : 'bg-slate-800/90 text-slate-500 border border-slate-700/60 cursor-not-allowed'
+        }`;
+        if (buyMultiplier === 'MAX') {
+          btn.firstElementChild.textContent = `Купить ${count > 1 ? `(${count} шт.)` : ''}`;
+          btn.lastElementChild.textContent = formatMoney(cost);
+        }
+      });
+
+      POWER_CONFIG.forEach(item => {
+        const btn = document.querySelector(`[data-pwr-btn="${item.id}"]`);
+        if (!btn) return;
+        const owned = state.powerUpgrades[item.id] || 0;
+        const cost = item.baseCost * Math.pow(item.costMult, owned);
+        const canAfford = state.money >= cost;
+        btn.className = `w-full py-2.5 px-4 rounded-xl font-bold text-xs flex items-center justify-between transition-all ${
+          canAfford 
+            ? 'bg-amber-600 hover:bg-amber-500 text-white shadow-md shadow-amber-950/40' 
+            : 'bg-slate-800/90 text-slate-500 border border-slate-700/60 cursor-not-allowed'
+        }`;
+      });
+
+      // Если открыта вкладка Энергосеть
+      if (activeTab === 'power') {
+        document.getElementById('powerCapDetail').textContent = formatWatts(m.maxWatts);
+        document.getElementById('powerLoadDetail').textContent = `${formatWatts(m.currentWatts)} (${Math.round(m.loadRatio * 100)}%)`;
+        document.getElementById('powerTariffDetail').textContent = `${formatMoney(m.tariff)} / кВт·с`;
+        document.getElementById('efficiencyDetail').textContent = `${Math.round(m.efficiency * 100)}%`;
+
+        const pill = document.getElementById('gridStatusPill');
+        const breakerPanel = document.getElementById('breakerPanel');
+        if (state.breakerTripped) {
+          pill.textContent = 'БЛЭКАУТ';
+          pill.className = 'px-2.5 py-1 rounded-full text-xs font-mono font-bold bg-rose-500/20 text-rose-400 border border-rose-500/40';
+          breakerPanel.classList.remove('hidden');
+        } else if (m.loadRatio > 1.0) {
+          pill.textContent = 'ПЕРЕГРУЗКА';
+          pill.className = 'px-2.5 py-1 rounded-full text-xs font-mono font-bold bg-amber-500/20 text-amber-400 border border-amber-500/40';
+          breakerPanel.classList.add('hidden');
+        } else {
+          pill.textContent = 'СТАБИЛЬНО';
+          pill.className = 'px-2.5 py-1 rounded-full text-xs font-mono font-bold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30';
+          breakerPanel.classList.add('hidden');
+        }
+      }
+
+      // Если открыта вкладка Статистика
+      if (activeTab === 'stats') {
+        document.getElementById('statTotalFlops').textContent = formatFlops(state.stats.totalFlops, false);
+        document.getElementById('statTotalEarned').textContent = formatMoney(state.stats.totalEarned);
+        document.getElementById('statTotalPowerSpent').textContent = formatMoney(state.stats.totalPowerSpent);
+        document.getElementById('statNetProfit').textContent = formatMoney(state.stats.totalEarned - state.stats.totalPowerSpent);
+        document.getElementById('statTotalKwh').textContent = `${state.stats.totalKwh.toFixed(4)} кВт·ч`;
+
+        const flopsPerWatt = m.activeWatts > 0 ? m.effectiveFlopsPerSec / m.activeWatts : 0;
+        document.getElementById('statEfficiencyRatio').textContent = `${formatFlops(flopsPerWatt, false)}/Вт`;
+        document.getElementById('statTotalUnits').textContent = `${m.totalUnits} шт.`;
+        document.getElementById('statManualClicks').textContent = state.stats.manualClicks.toLocaleString('ru-RU');
+        document.getElementById('statPlayTime').textContent = formatDuration(state.stats.playTimeSec);
+
+        // Распределение мощности по типам оборудования
+        const breakdownEl = document.getElementById('hardwareBreakdownList');
+        if (m.rawFlopsPerSec > 0) {
+          breakdownEl.innerHTML = HARDWARE_CONFIG.map(h => {
+            const count = state.hardware[h.id] || 0;
+            if (count === 0) return '';
+            const share = ((count * h.flopsPerSec) / m.rawFlopsPerSec) * 100;
+            return `
+              <div>
+                <div class="flex justify-between text-slate-300 mb-1">
+                  <span>${h.name} (${count})</span>
+                  <span class="font-mono font-bold text-cyan-400">${share.toFixed(1)}%</span>
+                </div>
+                <div class="w-full h-1.5 bg-slate-900 rounded-full overflow-hidden">
+                  <div class="h-full bg-cyan-500 rounded-full" style="width: ${share}%"></div>
+                </div>
+              </div>
+            `;
+          }).join('');
+        } else {
+          breakdownEl.innerHTML = '<p class="text-slate-500 italic">Купите первое оборудование, чтобы увидеть распределение мощности.</p>';
+        }
+      }
+    }
+
+    // =========================================================================
+    // 10. ИГРОВОЙ ЦИКЛ (GAME LOOP - 10 ТИКОВ В СЕКУНДУ)
+    // =========================================================================
+    let lastTickTime = Date.now();
+    let saveAccumulator = 0;
+
+    function gameTick() {
+      const now = Date.now();
+      const dt = Math.min(1.0, (now - lastTickTime) / 1000);
+      lastTickTime = now;
+
+      const m = getSimulationMetrics();
+
+      // Начисление FLOPS и денег
+      const generatedFlops = m.effectiveFlopsPerSec * dt;
+      const earnedMoney = m.grossIncomePerSec * dt;
+      const spentPowerMoney = m.powerCostPerSec * dt;
+
+      state.stats.totalFlops += generatedFlops;
+      state.stats.totalEarned += earnedMoney;
+      state.stats.totalPowerSpent += spentPowerMoney;
+      state.stats.totalKwh += (m.activeWatts / 1000) * (dt / 3600);
+      state.stats.playTimeSec += dt;
+
+      state.money = Math.max(0, state.money + earnedMoney - spentPowerMoney);
+
+      // Если денег стало 0 при отрицательном балансе — отключаем разгон для спасения экономики
+      if (state.money === 0 && m.netIncomePerSec < 0 && state.overclock) {
+        state.overclock = false;
+        showToast('Разгон отключён из-за нехватки средств на электричество!');
+      }
+
+      updateUI();
+
+      // Автосохранение каждые 3 секунды
+      saveAccumulator += dt;
+      if (saveAccumulator >= 3) {
+        saveAccumulator = 0;
+        saveGame();
+      }
+    }
+
+    // =========================================================================
+    // 11. СОХРАНЕНИЕ, ОФФЛАЙН-ПРОГРЕСС И МОДАЛЬНЫЕ ОКНА
+    // =========================================================================
+    function saveGame() {
+      try {
+        state.lastSaved = Date.now();
+        localStorage.setItem(SAVE_KEY, JSON.stringify(state));
+      } catch (e) {}
+    }
+
+    function loadGame() {
+      try {
+        const raw = localStorage.getItem(SAVE_KEY);
+        if (!raw) return;
+        const parsed = JSON.parse(raw);
+
+        // Аккуратное слияние полей для обратной совместимости
+        state = {
+          ...createDefaultState(),
+          ...parsed,
+          hardware: { ...createDefaultState().hardware, ...(parsed.hardware || {}) },
+          powerUpgrades: { ...createDefaultState().powerUpgrades, ...(parsed.powerUpgrades || {}) },
+          stats: { ...createDefaultState().stats, ...(parsed.stats || {}) }
+        };
+
+        // Расчёт оффлайн-прогресса (максимум 8 часов)
+        const now = Date.now();
+        const elapsedSec = Math.min(8 * 3600, Math.max(0, (now - (state.lastSaved || now)) / 1000));
+        if (elapsedSec > 15 && !state.breakerTripped) {
+          const m = getSimulationMetrics();
+          if (m.effectiveFlopsPerSec > 0) {
+            // Оффлайн-эффективность 75%
+            const offlineFlops = m.effectiveFlopsPerSec * elapsedSec * 0.75;
+            const offlineNet = Math.max(0, m.netIncomePerSec * elapsedSec * 0.75);
+
+            state.money += offlineNet;
+            state.stats.totalFlops += offlineFlops;
+            state.stats.totalEarned += offlineNet;
+            state.stats.playTimeSec += elapsedSec;
+
+            document.getElementById('offlineDurationText').textContent = `${Math.floor(elapsedSec / 60)} мин`;
+            document.getElementById('offlineFlopsText').textContent = formatFlops(offlineFlops, false);
+            document.getElementById('offlineMoneyText').textContent = `+${formatMoney(offlineNet)}`;
+            document.getElementById('offlineModal').classList.remove('hidden');
+          }
+        }
+      } catch (e) {
+        console.error('Ошибка загрузки сохранения:', e);
+      }
+    }
+
+    function exportSave() {
+      try {
+        const code = btoa(unescape(encodeURIComponent(JSON.stringify(state))));
+        const tempInput = document.createElement('textarea');
+        tempInput.value = code;
+        document.body.appendChild(tempInput);
+        tempInput.select();
+        document.execCommand('copy');
+        document.body.removeChild(tempInput);
+        showToast('Код сохранения скопирован в буфер!');
+        triggerHaptic('success');
+      } catch (e) {
+        showToast('Не удалось скопировать сохранение');
+      }
+    }
+
+    function openImportModal() {
+      document.getElementById('importSaveInput').value = '';
+      document.getElementById('importModal').classList.remove('hidden');
+    }
+
+    function confirmImportSave() {
+      try {
+        const code = document.getElementById('importSaveInput').value.trim();
+        const decoded = decodeURIComponent(escape(atob(code)));
+        const parsed = JSON.parse(decoded);
+        if (typeof parsed.money !== 'number') throw new Error('Invalid save');
+        localStorage.setItem(SAVE_KEY, JSON.stringify(parsed));
+        loadGame();
+        renderLists();
+        updateUI();
+        closeModal('importModal');
+        showToast('Сохранение успешно загружено!');
+        triggerHaptic('success');
+      } catch (e) {
+        showToast('Ошибка: неверный код сохранения!');
+        triggerHaptic('error');
+      }
+    }
+
+    function openResetModal() {
+      document.getElementById('resetModal').classList.remove('hidden');
+    }
+
+    function confirmHardReset() {
+      localStorage.removeItem(SAVE_KEY);
+      state = createDefaultState();
+      renderLists();
+      updateUI();
+      closeModal('resetModal');
+      showToast('Прогресс сброшен!');
+      triggerHaptic('warning');
+    }
+
+    function closeModal(id) {
+      document.getElementById(id).classList.add('hidden');
+    }
+
+    let toastTimeout = null;
+    function showToast(msg) {
+      const el = document.getElementById('toastBanner');
+      el.textContent = msg;
+      el.classList.remove('hidden');
+      clearTimeout(toastTimeout);
+      toastTimeout = setTimeout(() => el.classList.add('hidden'), 2600);
+    }
+
+    // =========================================================================
+    // 12. ЗАПУСК ПРИЛОЖЕНИЯ
+    // =========================================================================
+    window.addEventListener('DOMContentLoaded', () => {
+      loadGame();
+      renderLists();
+      updateUI();
+      setInterval(gameTick, 100);
+    });
+  </script>
+</body>
+</html>
